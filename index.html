@@ -1,0 +1,1258 @@
+﻿<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <title>DXF 現場套疊地圖</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/proj4@2.11.0/dist/proj4.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      font-family: "Microsoft JhengHei", "微軟正黑體", -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif;
+      background: #0f172a;
+      color: #0f172a;
+    }
+
+    /* ====== 登入畫面 ====== */
+    .login-screen {
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: #0f172a;
+      overflow-y: auto;
+    }
+    .login-card {
+      background: #fff;
+      width: 100%;
+      max-width: 390px;
+      border-radius: 16px;
+      padding: 24px 20px;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+    }
+    .login-card h1 { margin: 0 0 6px; font-size: 20px; text-align: center; }
+    .login-sub { font-size: 13px; color: #64748b; text-align: center; margin-bottom: 16px; line-height: 1.5; }
+    .login-err {
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 9px 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: pre-line;
+      margin-bottom: 12px;
+      display: none;
+    }
+    .login-label { display: block; font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 5px; }
+    .login-input, .login-select {
+      width: 100%;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 9px;
+      padding: 11px 12px;
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 13px;
+      font-family: inherit;
+      color: #0f172a;
+      background: #fff;
+    }
+    .login-input:focus, .login-select:focus { outline: none; border-color: #2563eb; }
+    .btn-primary {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 10px;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+      width: 100%;
+      background: #2563eb;
+      color: #fff;
+      font-family: inherit;
+    }
+    .btn-primary:disabled { background: #94a3b8; cursor: not-allowed; }
+
+    /* ====== 主地圖畫面 ====== */
+    .app-shell {
+      display: none;
+      flex-direction: column;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background: #0f172a;
+    }
+    .top-bar {
+      flex-shrink: 0;
+      background: #0f172a;
+      color: #fff;
+      padding: 7px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      z-index: 500;
+      border-bottom: 1px solid #334155;
+    }
+    .file-info { min-width: 0; display: flex; flex-direction: column; }
+    .file-title { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .file-sub { font-size: 10px; color: #93c5fd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .top-actions { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .crs-mini {
+      background: #1e293b;
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 7px;
+      padding: 4px 5px;
+      font-size: 11px;
+      font-weight: 700;
+      font-family: inherit;
+      max-width: 122px;
+    }
+    .pill-btn {
+      border: none;
+      border-radius: 7px;
+      padding: 5px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      font-family: inherit;
+      background: #334155;
+      color: #f8fafc;
+    }
+    .pill-btn.fit { background: #1d4ed8; }
+
+    /* 地圖容器 */
+    .map-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+    }
+    #map {
+      width: 100%;
+      height: 100%;
+      background: #1e293b;
+    }
+
+    /* 右下角：一鍵定位 & 精簡快捷鈕 */
+    .fab-stack {
+      position: absolute;
+      right: 12px;
+      bottom: 24px;
+      z-index: 600;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 8px;
+    }
+    .gps-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      border: 2px solid #ffffff;
+      border-radius: 999px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 800;
+      cursor: pointer;
+      background: #2563eb;
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.45);
+      font-family: inherit;
+    }
+    .gps-btn.tracking {
+      background: #16a34a;
+      animation: gpsPulse 1.8s infinite;
+    }
+    @keyframes gpsPulse {
+      0% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.55); }
+      70% { box-shadow: 0 0 0 12px rgba(22, 163, 74, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(22, 163, 74, 0); }
+    }
+    .text-toggle-fab {
+      border: 1.5px solid #cbd5e1;
+      border-radius: 999px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      background: rgba(15, 23, 42, 0.88);
+      color: #f8fafc;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+      font-family: inherit;
+    }
+    .text-toggle-fab.on {
+      border-color: #facc15;
+      color: #fef08a;
+    }
+
+    /* 左下角浮動提示條（GPS 精度 / 載入訊息） */
+    .status-chip {
+      position: absolute;
+      left: 10px;
+      bottom: 24px;
+      z-index: 600;
+      background: rgba(15, 23, 42, 0.86);
+      color: #f8fafc;
+      border: 1px solid #475569;
+      border-radius: 9px;
+      padding: 6px 10px;
+      font-size: 11px;
+      font-weight: 700;
+      max-width: 56%;
+      line-height: 1.35;
+      display: none;
+      pointer-events: none;
+    }
+    .status-chip.show { display: block; }
+
+    /* Leaflet 圖層切換面板手機美化 */
+    .leaflet-control-layers {
+      border-radius: 10px !important;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.3) !important;
+      font-family: "Microsoft JhengHei", sans-serif !important;
+      font-size: 13px !important;
+    }
+    .leaflet-control-layers-expanded {
+      padding: 8px 12px !important;
+      max-height: 60dvh;
+      overflow-y: auto;
+    }
+
+    /* 系統提示對話框 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.82);
+      z-index: 900;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .dialog-card {
+      background: #fff;
+      width: 100%;
+      max-width: 340px;
+      border-radius: 14px;
+      padding: 20px 18px 16px;
+      text-align: center;
+    }
+    .dialog-card h3 { margin: 0 0 8px; font-size: 17px; }
+    .dialog-msg { font-size: 14px; color: #334155; line-height: 1.5; white-space: pre-line; margin-bottom: 16px; }
+  </style>
+</head>
+<body>
+
+  <!-- 1. 登入畫面（保留上次代碼，不自動登入） -->
+  <div id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <h1>??? DXF 現場套疊地圖</h1>
+      <div class="login-sub">登入後自動讀取雲端同名 DXF 開啟圖層並套疊至底圖</div>
+      <div id="loginErr" class="login-err"></div>
+
+      <label class="login-label" for="accessCodeInput">登入代碼（與 DXF 檔名相同，不分大小寫）</label>
+      <input id="accessCodeInput" class="login-input" type="text" autocomplete="off" placeholder="請輸入登入代碼">
+
+      <label class="login-label" for="crsSelectLogin">DXF 來源坐標系</label>
+      <select id="crsSelectLogin" class="login-select">
+        <option value="TWD97_121">TWD97 二度分帶 (121° 台灣本島)</option>
+        <option value="TWD97_119">TWD97 二度分帶 (119° 澎湖/金門/馬祖)</option>
+        <option value="TWD67_121">TWD67 二度分帶 (121° 台灣本島)</option>
+        <option value="TWD67_119">TWD67 二度分帶 (119° 澎湖)</option>
+        <option value="WGS84">WGS84 經緯度</option>
+      </select>
+
+      <button id="btnLogin" type="button" class="btn-primary" onclick="doLogin()">驗證並套疊 DXF</button>
+    </div>
+  </div>
+
+  <!-- 2. 主地圖畫面 -->
+  <div id="mainApp" class="app-shell">
+    <div class="top-bar">
+      <div class="file-info">
+        <span id="fileTitle" class="file-title">DXF</span>
+        <span id="fileSub" class="file-sub"></span>
+      </div>
+      <div class="top-actions">
+        <select id="crsSelectTop" class="crs-mini" title="切換坐標系" onchange="onTopCrsChange()">
+          <option value="TWD97_121">97(121°)</option>
+          <option value="TWD97_119">97(119°)</option>
+          <option value="TWD67_121">67(121°)</option>
+          <option value="TWD67_119">67(119°)</option>
+          <option value="WGS84">WGS84</option>
+        </select>
+        <button type="button" class="pill-btn fit" onclick="fitToDxf()">回圖面</button>
+        <button type="button" class="pill-btn" onclick="doLogout()">登出</button>
+      </div>
+    </div>
+
+    <div class="map-stage">
+      <div id="map"></div>
+      <div id="statusChip" class="status-chip"></div>
+      <div class="fab-stack">
+        <button id="btnToggleText" type="button" class="text-toggle-fab on" onclick="toggleDxfText()">字：開</button>
+        <button id="btnLocate" type="button" class="gps-btn" onclick="toggleGpsLocate()">?? 一鍵定位</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3. 提示框 -->
+  <div id="appDialogModal" class="modal-backdrop">
+    <div class="dialog-card">
+      <h3 id="appDialogTitle">提示</h3>
+      <div id="appDialogMsg" class="dialog-msg"></div>
+      <button type="button" class="btn-primary" onclick="closeAppDialog()">我知道了</button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // ★ 請將以下網址替換成你部署後的 GAS 網頁應用程式網址（結尾為 /exec）
+    // =========================================================
+    var GAS_API_URL = 'https://script.google.com/macros/s/AKfycbxxXkYkeYk3LRhqNC6TvTX3Jt28dS3O0YKAcvYARMqMuoiGY3fc_CihQAINcMQFqfkQkA/exec';
+
+    var HEARTBEAT_INTERVAL_MS = 30000;
+
+    // 台灣常用坐標系定義（轉 WGS84）
+    var CRS_DEFS = {
+      'TWD97_121': '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs',
+      'TWD97_119': '+proj=tmerc +lat_0=0 +lon_0=119 +k=0.9999 +x_0=250000 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs',
+      'TWD67_121': '+proj=tmerc +lat_0=0 +lon_0=121 +k=0.9999 +x_0=250000 +y_0=0 +ellps=aust_SA +towgs84=-752,-358,-179,-0.0000011698,0.0000018398,0.0000009822,0.00002329 +units=m +no_defs',
+      'TWD67_119': '+proj=tmerc +lat_0=0 +lon_0=119 +k=0.9999 +x_0=250000 +y_0=0 +ellps=aust_SA +towgs84=-752,-358,-179,-0.0000011698,0.0000018398,0.0000009822,0.00002329 +units=m +no_defs',
+      'WGS84': 'EPSG:4326'
+    };
+
+    // AutoCAD 標準色碼（ACI）對應高辨識顯示色
+    var ACI_COLORS = {
+      1: '#FF3B30', 2: '#FFE600', 3: '#00E676', 4: '#00E5FF',
+      5: '#3B82F6', 6: '#FF4DFF', 7: '#FFFFFF', 8: '#CBD5E1',
+      9: '#E2E8F0', 30: '#FF9500', 40: '#FFCC00', 50: '#D4E157',
+      90: '#69F0AE', 140: '#40C4FF', 150: '#60A5FA', 210: '#E879F9', 240: '#FB7185'
+    };
+
+    var deviceId = '';
+    try {
+      deviceId = localStorage.getItem('dxfmap_device_id');
+      if (!deviceId) {
+        deviceId = 'DM' + Date.now().toString(36).toUpperCase().slice(-4) + Math.random().toString(36).toUpperCase().slice(2, 6);
+        localStorage.setItem('dxfmap_device_id', deviceId);
+      }
+    } catch (e) {
+      deviceId = 'DM' + Math.random().toString(36).toUpperCase().slice(2, 8);
+    }
+
+    var currentAuth = { code: '', unitName: '', expireDate: '' };
+    var currentFileMeta = { fileName: '', updatedStr: '' };
+    var parsedDxfData = null; // 僅存 RAM，登出或關網頁即釋放
+    var heartbeatTimer = null;
+
+    // 地圖與圖層狀態
+    var map = null;
+    var dxfCanvasRenderer = null;
+    var dxfVectorGroup = null;
+    var dxfTextLayer = null;
+    var dxfBounds = null;
+    var showTextEnabled = true;
+
+    // GPS 狀態
+    var gpsWatchId = null;
+    var gpsMarker = null;
+    var gpsCircle = null;
+    var gpsAutoCenterOnce = false;
+
+    var elCodeInput = document.getElementById('accessCodeInput');
+    var elCrsLogin = document.getElementById('crsSelectLogin');
+    var elCrsTop = document.getElementById('crsSelectTop');
+    var elStatusChip = document.getElementById('statusChip');
+
+    // ====== 通用工具 ======
+    function showAppAlert(title, msg) {
+      document.getElementById('appDialogTitle').textContent = title || '系統提示';
+      document.getElementById('appDialogMsg').textContent = msg || '';
+      document.getElementById('appDialogModal').classList.add('open');
+    }
+    function closeAppDialog() { document.getElementById('appDialogModal').classList.remove('open'); }
+    function showStatusChip(text) {
+      if (!text) { elStatusChip.classList.remove('show'); return; }
+      elStatusChip.textContent = text;
+      elStatusChip.classList.add('show');
+    }
+    function showLoginError(msg) {
+      var el = document.getElementById('loginErr');
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    function callGasApi(payload) {
+      if (!GAS_API_URL || GAS_API_URL.indexOf('https://script.google.com') !== 0) {
+        return Promise.reject(new Error('尚未設定 GAS_API_URL，請在 index.html 中貼上 GAS 網頁應用程式網址'));
+      }
+      return fetch(GAS_API_URL, {
+        method: 'POST',
+        mode: 'cors',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      }).then(function(resp) {
+        if (!resp.ok) throw new Error('伺服器回應異常 (' + resp.status + ')');
+        return resp.json();
+      });
+    }
+
+    // ====== Base64 / Gzip 解壓與 Big5/UTF-8 自動解碼 ======
+    function base64ToUint8Array(b64) {
+      var bin = atob(b64);
+      var len = bin.length;
+      var arr = new Uint8Array(len);
+      for (var i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    }
+
+    function decodeDxfFilePayload(dxfFile) {
+      var u8 = base64ToUint8Array(dxfFile.base64 || '');
+      var bytesPromise;
+      if (dxfFile.gzipped && typeof DecompressionStream !== 'undefined') {
+        var ds = new DecompressionStream('gzip');
+        var stream = new Blob([u8]).stream().pipeThrough(ds);
+        bytesPromise = new Response(stream).arrayBuffer().then(function(buf) { return new Uint8Array(buf); });
+      } else {
+        bytesPromise = Promise.resolve(u8);
+      }
+      return bytesPromise.then(function(rawBytes) {
+        try {
+          return new TextDecoder('utf-8', { fatal: true }).decode(rawBytes);
+        } catch (e) {
+          try { return new TextDecoder('big5').decode(rawBytes); }
+          catch (e2) { return new TextDecoder('utf-8').decode(rawBytes); }
+        }
+      });
+    }
+
+    // ====== 輕量高效 DXF 解析器（過濾關閉/凍結圖層，支援 LINE / LWPOLYLINE / POLYLINE / ARC / CIRCLE / POINT / TEXT / MTEXT / INSERT） ======
+    function decodeDxfEscapes(str) {
+      var s = String(str || '');
+      // 還原 AutoCAD \U+XXXX 萬國碼
+      s = s.replace(/\\U\+([0-9A-Fa-f]{4})/g, function(_, hex) {
+        return String.fromCharCode(parseInt(hex, 16));
+      });
+      // 移除常見 MTEXT 格式碼
+      s = s.replace(/\\P/g, ' ').replace(/\\~/g, ' ')
+        .replace(/\\[A-Za-z][^;]*;/g, '')
+        .replace(/[{}]/g, '')
+        .replace(/%%[cCdDpPuUoO]/g, function(m) {
+          var ch = m.charAt(2).toLowerCase();
+          if (ch === 'd') return '°';
+          if (ch === 'p') return '±';
+          if (ch === 'c') return 'O';
+          return '';
+        });
+      return s.trim();
+    }
+
+    function aciToHex(aci) {
+      var c = Math.abs(parseInt(aci, 10) || 7);
+      if (ACI_COLORS[c]) return ACI_COLORS[c];
+      if (c >= 10 && c < 30) return '#FF5252';
+      if (c >= 30 && c < 60) return '#FFB74D';
+      if (c >= 60 && c < 120) return '#69F0AE';
+      if (c >= 120 && c < 180) return '#40C4FF';
+      if (c >= 180 && c < 230) return '#C084FC';
+      return '#F8FAFC';
+    }
+
+    function expandBulgeArc(p1, p2, bulge) {
+      var dx = p2[0] - p1[0], dy = p2[1] - p1[1];
+      var d = Math.hypot(dx, dy);
+      if (d < 1e-9 || Math.abs(bulge) < 1e-6) return [p2];
+      var theta = 4 * Math.atan(bulge);
+      var r = (d * (1 + bulge * bulge)) / (4 * Math.abs(bulge));
+      var h = (d * (1 - bulge * bulge)) / (4 * bulge);
+      var mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
+      var cx = mx - (dy / d) * h, cy = my + (dx / d) * h;
+      var a1 = Math.atan2(p1[1] - cy, p1[0] - cx);
+      var steps = Math.max(6, Math.min(36, Math.ceil(Math.abs(theta) / (Math.PI / 18))));
+      var pts = [];
+      for (var i = 1; i <= steps; i++) {
+        var a = a1 + theta * (i / steps);
+        pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]);
+      }
+      return pts;
+    }
+
+    function parseDxfText(dxfText) {
+      var lines = dxfText.split(/\r?\n/);
+      var pairs = [];
+      for (var i = 0; i + 1 < lines.length; i += 2) {
+        var code = parseInt(lines[i].trim(), 10);
+        if (isNaN(code)) { i--; continue; }
+        pairs.push([code, lines[i + 1]]);
+      }
+
+      var layers = {}; // layerName -> { on: boolean, color: number }
+      var blocks = {}; // blockName -> { bx, by, entities: [] }
+      var rawEntities = [];
+
+      var idx = 0;
+      var len = pairs.length;
+
+      function readEntity(startType) {
+        var ent = { type: startType, layer: '0', color: 256, invisible: false, pts: [], bulges: [], closed: false };
+        var curPt = null;
+        while (idx < len && pairs[idx][0] !== 0) {
+          var c = pairs[idx][0];
+          var v = pairs[idx][1].trim();
+          idx++;
+
+          if (c === 8) ent.layer = v;
+          else if (c === 62) ent.color = parseInt(v, 10);
+          else if (c === 60) ent.invisible = (parseInt(v, 10) === 1);
+          else if (startType === 'LINE') {
+            if (c === 10) ent.x1 = parseFloat(v);
+            else if (c === 20) ent.y1 = parseFloat(v);
+            else if (c === 11) ent.x2 = parseFloat(v);
+            else if (c === 21) ent.y2 = parseFloat(v);
+          } else if (startType === 'LWPOLYLINE') {
+            if (c === 70) ent.closed = (parseInt(v, 10) & 1) !== 0;
+            else if (c === 10) {
+              curPt = [parseFloat(v), 0, 0];
+              ent.pts.push(curPt);
+            } else if (c === 20 && curPt) {
+              curPt[1] = parseFloat(v);
+            } else if (c === 42 && curPt) {
+              curPt[2] = parseFloat(v);
+            }
+          } else if (startType === 'POLYLINE') {
+            if (c === 70) ent.closed = (parseInt(v, 10) & 1) !== 0;
+          } else if (startType === 'CIRCLE' || startType === 'ARC') {
+            if (c === 10) ent.cx = parseFloat(v);
+            else if (c === 20) ent.cy = parseFloat(v);
+            else if (c === 40) ent.r = parseFloat(v);
+            else if (c === 50) ent.sa = parseFloat(v);
+            else if (c === 51) ent.ea = parseFloat(v);
+          } else if (startType === 'POINT') {
+            if (c === 10) ent.x = parseFloat(v);
+            else if (c === 20) ent.y = parseFloat(v);
+          } else if (startType === 'TEXT' || startType === 'MTEXT') {
+            if (c === 10) ent.x = parseFloat(v);
+            else if (c === 20) ent.y = parseFloat(v);
+            else if (c === 11) ent.ax = parseFloat(v);
+            else if (c === 21) ent.ay = parseFloat(v);
+            else if (c === 72) ent.halign = parseInt(v, 10);
+            else if (c === 73) ent.valign = parseInt(v, 10);
+            else if (c === 3) ent.text = (ent.text || '') + v;
+            else if (c === 1) ent.text = (ent.text || '') + v;
+          } else if (startType === 'INSERT') {
+            if (c === 2) ent.blockName = v;
+            else if (c === 10) ent.x = parseFloat(v);
+            else if (c === 20) ent.y = parseFloat(v);
+            else if (c === 41) ent.sx = parseFloat(v);
+            else if (c === 42) ent.sy = parseFloat(v);
+            else if (c === 50) ent.rot = parseFloat(v);
+          }
+        }
+
+        // 經典 R12 POLYLINE 接著讀取 VERTEX 直到 SEQEND
+        if (startType === 'POLYLINE') {
+          while (idx < len) {
+            if (pairs[idx][0] === 0) {
+              var sub = pairs[idx][1].trim();
+              idx++;
+              if (sub === 'SEQEND') {
+                while (idx < len && pairs[idx][0] !== 0) idx++;
+                break;
+              }
+              if (sub === 'VERTEX') {
+                var vx = NaN, vy = NaN, vb = 0, vflag = 0;
+                while (idx < len && pairs[idx][0] !== 0) {
+                  var vc = pairs[idx][0], vv = pairs[idx][1].trim();
+                  idx++;
+                  if (vc === 10) vx = parseFloat(vv);
+                  else if (vc === 20) vy = parseFloat(vv);
+                  else if (vc === 42) vb = parseFloat(vv);
+                  else if (vc === 70) vflag = parseInt(vv, 10);
+                }
+                if (!isNaN(vx) && !isNaN(vy) && (vflag & 128) === 0) {
+                  ent.pts.push([vx, vy, vb]);
+                }
+                continue;
+              }
+              idx--;
+              break;
+            }
+            idx++;
+          }
+        }
+        return ent;
+      }
+
+      // 掃描主要區段：TABLES、BLOCKS、ENTITIES
+      while (idx < len) {
+        if (pairs[idx][0] === 0 && pairs[idx][1].trim() === 'SECTION') {
+          idx++;
+          if (idx >= len || pairs[idx][0] !== 2) continue;
+          var secName = pairs[idx][1].trim();
+          idx++;
+
+          if (secName === 'TABLES') {
+            while (idx < len && !(pairs[idx][0] === 0 && pairs[idx][1].trim() === 'ENDSEC')) {
+              if (pairs[idx][0] === 0 && pairs[idx][1].trim() === 'LAYER') {
+                idx++;
+                var lname = '', lcolor = 7, lflags = 0;
+                while (idx < len && pairs[idx][0] !== 0) {
+                  var lc = pairs[idx][0], lv = pairs[idx][1].trim();
+                  idx++;
+                  if (lc === 2) lname = lv;
+                  else if (lc === 62) lcolor = parseInt(lv, 10);
+                  else if (lc === 70) lflags = parseInt(lv, 10);
+                }
+                if (lname) {
+                  var isFrozen = (lflags & 1) !== 0;
+                  var isOff = lcolor < 0;
+                  layers[lname] = { on: !isFrozen && !isOff, color: Math.abs(lcolor || 7) };
+                }
+              } else {
+                idx++;
+              }
+            }
+          } else if (secName === 'BLOCKS') {
+            while (idx < len && !(pairs[idx][0] === 0 && pairs[idx][1].trim() === 'ENDSEC')) {
+              if (pairs[idx][0] === 0 && pairs[idx][1].trim() === 'BLOCK') {
+                idx++;
+                var bname = '', bx = 0, by = 0, bEnts = [];
+                while (idx < len && pairs[idx][0] !== 0) {
+                  var bc = pairs[idx][0], bv = pairs[idx][1].trim();
+                  idx++;
+                  if (bc === 2) bname = bv;
+                  else if (bc === 10) bx = parseFloat(bv) || 0;
+                  else if (bc === 20) by = parseFloat(bv) || 0;
+                }
+                while (idx < len && !(pairs[idx][0] === 0 && pairs[idx][1].trim() === 'ENDBLK')) {
+                  if (pairs[idx][0] === 0) {
+                    var bt = pairs[idx][1].trim();
+                    idx++;
+                    bEnts.push(readEntity(bt));
+                  } else {
+                    idx++;
+                  }
+                }
+                if (bname) blocks[bname] = { bx: bx, by: by, entities: bEnts };
+              } else {
+                idx++;
+              }
+            }
+          } else if (secName === 'ENTITIES') {
+            while (idx < len && !(pairs[idx][0] === 0 && pairs[idx][1].trim() === 'ENDSEC')) {
+              if (pairs[idx][0] === 0) {
+                var et = pairs[idx][1].trim();
+                idx++;
+                rawEntities.push(readEntity(et));
+              } else {
+                idx++;
+              }
+            }
+          }
+        } else {
+          idx++;
+        }
+      }
+
+      // 過濾關閉與凍結圖層，並將圖塊展開為純幾何（世界坐標 X, Y）
+      function isLayerVisible(layerName) {
+        if (!layers[layerName]) return true;
+        return !!layers[layerName].on;
+      }
+      function resolveColor(ent, parentColor) {
+        var aci = ent.color;
+        if (aci === 0 && parentColor !== undefined) aci = parentColor; // BYBLOCK
+        if (aci === 256 || isNaN(aci)) { // BYLAYER
+          aci = layers[ent.layer] ? layers[ent.layer].color : 7;
+        }
+        return aciToHex(aci);
+      }
+
+      var polylines = []; // { color, pts: [[x,y], ...] }
+      var points = [];    // { color, x, y }
+      var texts = [];     // { color, x, y, text }
+      var visibleLayerSet = {};
+
+      function transformPt(x, y, mat) {
+        if (!mat) return [x, y];
+        var dx = (x - mat.bx) * mat.sx;
+        var dy = (y - mat.by) * mat.sy;
+        return [
+          mat.ix + dx * mat.cos - dy * mat.sin,
+          mat.iy + dx * mat.sin + dy * mat.cos
+        ];
+      }
+
+      function emitEntity(ent, inheritedLayer, parentColor, mat, depth) {
+        if (!ent || ent.invisible) return;
+        var effLayer = (ent.layer === '0' && inheritedLayer) ? inheritedLayer : ent.layer;
+        if (!isLayerVisible(effLayer)) return;
+
+        var color = resolveColor({ layer: effLayer, color: ent.color }, parentColor);
+
+        if (ent.type === 'INSERT') {
+          if (depth >= 4) return;
+          var blk = blocks[ent.blockName];
+          if (!blk || !blk.entities.length) return;
+          var rotRad = ((ent.rot || 0) * Math.PI) / 180;
+          var sx = (ent.sx !== undefined && !isNaN(ent.sx)) ? ent.sx : 1;
+          var sy = (ent.sy !== undefined && !isNaN(ent.sy)) ? ent.sy : 1;
+          var ix = ent.x || 0, iy = ent.y || 0;
+
+          // 合成巢狀矩陣（以展開後坐標處理）
+          var basePos = transformPt(ix, iy, mat);
+          var totalRot = rotRad + (mat ? mat.rot : 0);
+          var nextMat = {
+            bx: blk.bx, by: blk.by,
+            ix: basePos[0], iy: basePos[1],
+            sx: sx * (mat ? mat.sx : 1),
+            sy: sy * (mat ? mat.sy : 1),
+            rot: totalRot,
+            cos: Math.cos(totalRot),
+            sin: Math.sin(totalRot)
+          };
+          for (var k = 0; k < blk.entities.length; k++) {
+            emitEntity(blk.entities[k], effLayer, ent.color, nextMat, depth + 1);
+          }
+          return;
+        }
+
+        visibleLayerSet[effLayer] = true;
+
+        if (ent.type === 'LINE') {
+          if (isNaN(ent.x1) || isNaN(ent.y1) || isNaN(ent.x2) || isNaN(ent.y2)) return;
+          polylines.push({
+            color: color,
+            pts: [transformPt(ent.x1, ent.y1, mat), transformPt(ent.x2, ent.y2, mat)]
+          });
+        } else if (ent.type === 'LWPOLYLINE' || ent.type === 'POLYLINE') {
+          if (!ent.pts || ent.pts.length < 2) return;
+          var out = [transformPt(ent.pts[0][0], ent.pts[0][1], mat)];
+          var count = ent.closed ? ent.pts.length : (ent.pts.length - 1);
+          for (var i = 0; i < count; i++) {
+            var a = ent.pts[i];
+            var b = ent.pts[(i + 1) % ent.pts.length];
+            var segPts = expandBulgeArc(a, b, a[2] || 0);
+            for (var s = 0; s < segPts.length; s++) {
+              out.push(transformPt(segPts[s][0], segPts[s][1], mat));
+            }
+          }
+          polylines.push({ color: color, pts: out });
+        } else if (ent.type === 'CIRCLE') {
+          if (isNaN(ent.cx) || isNaN(ent.cy) || isNaN(ent.r) || ent.r <= 0) return;
+          var cPts = [];
+          var segs = 32;
+          for (var c = 0; c <= segs; c++) {
+            var ang = (c / segs) * Math.PI * 2;
+            cPts.push(transformPt(ent.cx + ent.r * Math.cos(ang), ent.cy + ent.r * Math.sin(ang), mat));
+          }
+          polylines.push({ color: color, pts: cPts });
+        } else if (ent.type === 'ARC') {
+          if (isNaN(ent.cx) || isNaN(ent.cy) || isNaN(ent.r) || ent.r <= 0) return;
+          var sa = (ent.sa || 0) * Math.PI / 180;
+          var ea = (ent.ea || 0) * Math.PI / 180;
+          var sweep = ea - sa;
+          if (sweep <= 0) sweep += Math.PI * 2;
+          var aSteps = Math.max(8, Math.min(36, Math.ceil(sweep / (Math.PI / 18))));
+          var aPts = [];
+          for (var ai = 0; ai <= aSteps; ai++) {
+            var aa = sa + sweep * (ai / aSteps);
+            aPts.push(transformPt(ent.cx + ent.r * Math.cos(aa), ent.cy + ent.r * Math.sin(aa), mat));
+          }
+          polylines.push({ color: color, pts: aPts });
+        } else if (ent.type === 'POINT') {
+          if (isNaN(ent.x) || isNaN(ent.y)) return;
+          var pt = transformPt(ent.x, ent.y, mat);
+          points.push({ color: color, x: pt[0], y: pt[1] });
+        } else if (ent.type === 'TEXT' || ent.type === 'MTEXT') {
+          var txt = decodeDxfEscapes(ent.text);
+          if (!txt) return;
+          var useAlign = ent.type === 'TEXT' && ((ent.halign || 0) !== 0 || (ent.valign || 0) !== 0) && !isNaN(ent.ax) && !isNaN(ent.ay);
+          var tx = useAlign ? ent.ax : ent.x;
+          var ty = useAlign ? ent.ay : ent.y;
+          if (isNaN(tx) || isNaN(ty)) return;
+          var tPt = transformPt(tx, ty, mat);
+          texts.push({ color: color, x: tPt[0], y: tPt[1], text: txt });
+        }
+      }
+
+      for (var eIdx = 0; eIdx < rawEntities.length; eIdx++) {
+        emitEntity(rawEntities[eIdx], null, undefined, null, 0);
+      }
+
+      return {
+        polylines: polylines,
+        points: points,
+        texts: texts,
+        visibleLayerCount: Object.keys(visibleLayerSet).length
+      };
+    }
+
+    // ====== 高效能 Canvas 文字套疊層（僅繪製畫面內文字，不卡頓） ======
+    var DxfTextCanvasLayer = L.Layer.extend({
+      initialize: function(items) {
+        this._items = items || [];
+      },
+      setItems: function(items) {
+        this._items = items || [];
+        this._redraw();
+      },
+      onAdd: function(mapRef) {
+        this._map = mapRef;
+        var canvas = L.DomUtil.create('canvas', 'leaflet-layer');
+        canvas.style.pointerEvents = 'none';
+        canvas.style.zIndex = 450;
+        this._canvas = canvas;
+        mapRef.getPanes().overlayPane.appendChild(canvas);
+        mapRef.on('moveend zoomend resize', this._redraw, this);
+        this._redraw();
+      },
+      onRemove: function(mapRef) {
+        mapRef.off('moveend zoomend resize', this._redraw, this);
+        if (this._canvas && this._canvas.parentNode) {
+          this._canvas.parentNode.removeChild(this._canvas);
+        }
+        this._canvas = null;
+      },
+      _redraw: function() {
+        if (!this._map || !this._canvas) return;
+        var size = this._map.getSize();
+        var dpr = Math.min(window.devicePixelRatio || 1, 2);
+        var topLeft = this._map.containerPointToLayerPoint([0, 0]);
+        L.DomUtil.setPosition(this._canvas, topLeft);
+        this._canvas.width = Math.round(size.x * dpr);
+        this._canvas.height = Math.round(size.y * dpr);
+        this._canvas.style.width = size.x + 'px';
+        this._canvas.style.height = size.y + 'px';
+
+        var ctx = this._canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, size.x, size.y);
+
+        if (!showTextEnabled || !this._items.length) return;
+        // 縮放層級過遠時不繪製避免重疊，放大到 17 級起自動顯示
+        var z = this._map.getZoom();
+        if (z < 17) return;
+
+        var bounds = this._map.getBounds().pad(0.05);
+        var fontSize = z >= 20 ? 13 : (z >= 18 ? 12 : 11);
+        ctx.font = 'bold ' + fontSize + 'px "Microsoft JhengHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+
+        var drawn = 0;
+        for (var i = 0; i < this._items.length; i++) {
+          var it = this._items[i];
+          if (!bounds.contains([it.lat, it.lng])) continue;
+          var pt = this._map.latLngToContainerPoint([it.lat, it.lng]);
+          ctx.strokeText(it.text, pt.x, pt.y);
+          ctx.fillStyle = it.color || '#FEF08A';
+          ctx.fillText(it.text, pt.x, pt.y);
+          drawn++;
+          if (drawn >= 600) break;
+        }
+      }
+    });
+
+    // ====== 初始化 Leaflet 地圖與台灣 GIS 底圖（含國土測繪門牌） ======
+    function initMapIfNeeded() {
+      if (map) return;
+
+      // 國土測繪中心（NLSC）正射影像
+      var nlscOrtho = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+        maxNativeZoom: 19,
+        maxZoom: 22,
+        attribution: '國土測繪中心'
+      });
+
+      // 國土測繪中心 臺灣通用電子地圖（放大即顯示門牌）
+      var nlscEmap = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+        maxNativeZoom: 19,
+        maxZoom: 22,
+        attribution: '國土測繪中心'
+      });
+
+      // Google 衛星影像
+      var googleSat = L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
+        maxNativeZoom: 20,
+        maxZoom: 22,
+        attribution: 'Google'
+      });
+
+      // Google 街道圖
+      var googleRoad = L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+        maxNativeZoom: 20,
+        maxZoom: 22,
+        attribution: 'Google'
+      });
+
+      // 疊加層：國土測繪門牌／路名透明標註（EMAP2，放大至巷弄直接顯示門牌號碼）
+      var nlscDoorplate = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP2/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+        maxNativeZoom: 19,
+        maxZoom: 22,
+        opacity: 0.95
+      });
+
+      // 疊加層：國土測繪段籍圖（地段界）
+      var nlscSect = L.tileLayer('https://wmts.nlsc.gov.tw/wmts/LANDSECT/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+        maxNativeZoom: 19,
+        maxZoom: 22,
+        opacity: 0.8
+      });
+
+      map = L.map('map', {
+        center: [23.6978, 120.9605],
+        zoom: 8,
+        maxZoom: 22,
+        zoomControl: true,
+        layers: [nlscOrtho, nlscDoorplate]
+      });
+
+      dxfCanvasRenderer = L.canvas({ padding: 0.5 });
+      dxfVectorGroup = L.layerGroup().addTo(map);
+      dxfTextLayer = new DxfTextCanvasLayer([]).addTo(map);
+
+      var baseMaps = {
+        '正射影像（國土測繪，精度高）': nlscOrtho,
+        '通用電子地圖（含門牌）': nlscEmap,
+        'Google 衛星影像': googleSat,
+        'Google 街道圖': googleRoad
+      };
+      var overlayMaps = {
+        '門牌／路名標註（國土測繪）': nlscDoorplate,
+        '段籍圖（地段界）': nlscSect,
+        'DXF 套疊圖層': dxfVectorGroup
+      };
+      L.control.layers(baseMaps, overlayMaps, { position: 'topright', collapsed: true }).addTo(map);
+    }
+
+    // ====== 坐標轉換並套疊 DXF 至地圖 ======
+    function renderDxfToMap(crsKey) {
+      if (!parsedDxfData || !map) return;
+      dxfVectorGroup.clearLayers();
+      dxfBounds = null;
+
+      var srcDef = CRS_DEFS[crsKey] || CRS_DEFS['TWD97_121'];
+      var isWgs84 = (crsKey === 'WGS84');
+      var converter = isWgs84 ? null : proj4(srcDef, 'EPSG:4326');
+
+      function toLatLng(x, y) {
+        if (isNaN(x) || isNaN(y)) return null;
+        if (isWgs84) {
+          if (y < -90 || y > 90 || x < -180 || x > 180) return null;
+          return [y, x];
+        }
+        try {
+          var res = converter.forward([x, y]);
+          var lng = res[0], lat = res[1];
+          if (!isFinite(lat) || !isFinite(lng)) return null;
+          return [lat, lng];
+        } catch (e) {
+          return null;
+        }
+      }
+
+      var bounds = L.latLngBounds([]);
+      var validCount = 0;
+
+      // 1. 繪製所有線段／聚合線／圓／弧
+      for (var i = 0; i < parsedDxfData.polylines.length; i++) {
+        var pl = parsedDxfData.polylines[i];
+        var latLngs = [];
+        for (var j = 0; j < pl.pts.length; j++) {
+          var ll = toLatLng(pl.pts[j][0], pl.pts[j][1]);
+          if (ll) {
+            latLngs.push(ll);
+            // 僅將合理台灣周邊坐標納入自動縮放範圍，避免原點 (0,0) 拉歪視野
+            if (ll[0] > 18 && ll[0] < 28 && ll[1] > 115 && ll[1] < 126) {
+              bounds.extend(ll);
+              validCount++;
+            }
+          }
+        }
+        if (latLngs.length >= 2) {
+          L.polyline(latLngs, {
+            renderer: dxfCanvasRenderer,
+            color: pl.color,
+            weight: 2,
+            opacity: 0.95,
+            interactive: false
+          }).addTo(dxfVectorGroup);
+        }
+      }
+
+      // 2. 繪製點位
+      for (var p = 0; p < parsedDxfData.points.length; p++) {
+        var pt = parsedDxfData.points[p];
+        var pLL = toLatLng(pt.x, pt.y);
+        if (pLL) {
+          if (pLL[0] > 18 && pLL[0] < 28 && pLL[1] > 115 && pLL[1] < 126) {
+            bounds.extend(pLL);
+            validCount++;
+          }
+          L.circleMarker(pLL, {
+            renderer: dxfCanvasRenderer,
+            radius: 3.5,
+            color: '#000000',
+            weight: 1,
+            fillColor: pt.color,
+            fillOpacity: 1,
+            interactive: false
+          }).addTo(dxfVectorGroup);
+        }
+      }
+
+      // 3. 轉換文字標籤並交給 Canvas 文字層
+      var textItems = [];
+      for (var t = 0; t < parsedDxfData.texts.length; t++) {
+        var tx = parsedDxfData.texts[t];
+        var tLL = toLatLng(tx.x, tx.y);
+        if (tLL) {
+          if (tLL[0] > 18 && tLL[0] < 28 && tLL[1] > 115 && tLL[1] < 126) {
+            bounds.extend(tLL);
+            validCount++;
+          }
+          textItems.push({ lat: tLL[0], lng: tLL[1], text: tx.text, color: tx.color });
+        }
+      }
+      dxfTextLayer.setItems(textItems);
+
+      document.getElementById('fileTitle').textContent = '?? ' + currentFileMeta.fileName;
+      document.getElementById('fileSub').textContent =
+        '開啟圖層 ' + parsedDxfData.visibleLayerCount + ' 層｜線 ' + parsedDxfData.polylines.length + '／字 ' + parsedDxfData.texts.length;
+
+      if (bounds.isValid() && validCount > 0) {
+        dxfBounds = bounds;
+        fitToDxf();
+        showStatusChip('? 已套疊完成（放大至巷弄自動顯示門牌與 DXF 文字）');
+      } else {
+        showStatusChip('?? 套疊坐標超出台灣範圍，請於右上切換來源坐標系');
+      }
+    }
+
+    function fitToDxf() {
+      if (map && dxfBounds && dxfBounds.isValid()) {
+        map.fitBounds(dxfBounds, { padding: [24, 24], maxZoom: 20 });
+      }
+    }
+
+    function onTopCrsChange() {
+      var val = elCrsTop.value;
+      elCrsLogin.value = val;
+      try { localStorage.setItem('dxfmap_last_crs', val); } catch (e) {}
+      renderDxfToMap(val);
+    }
+
+    function toggleDxfText() {
+      showTextEnabled = !showTextEnabled;
+      var btn = document.getElementById('btnToggleText');
+      btn.className = 'text-toggle-fab' + (showTextEnabled ? ' on' : '');
+      btn.textContent = showTextEnabled ? '字：開' : '字：關';
+      if (dxfTextLayer) dxfTextLayer._redraw();
+    }
+
+    // ====== 一鍵 GPS 定位（支援即時追蹤藍點與精度圓） ======
+    function toggleGpsLocate() {
+      if (!navigator.geolocation) {
+        showAppAlert('不支援定位', '您的瀏覽器不支援 GPS 定位功能。');
+        return;
+      }
+
+      // 若已正在追蹤中，再次點擊直接把視角拉回目前位置
+      if (gpsWatchId !== null) {
+        if (gpsMarker) {
+          map.setView(gpsMarker.getLatLng(), Math.max(map.getZoom(), 19), { animate: true });
+        }
+        return;
+      }
+
+      var btn = document.getElementById('btnLocate');
+      btn.textContent = '?? 定位中...';
+      gpsAutoCenterOnce = true;
+
+      gpsWatchId = navigator.geolocation.watchPosition(
+        function(pos) {
+          var lat = pos.coords.latitude;
+          var lng = pos.coords.longitude;
+          var acc = Math.round(pos.coords.accuracy || 0);
+          var ll = [lat, lng];
+
+          if (!gpsMarker) {
+            gpsCircle = L.circle(ll, {
+              radius: acc,
+              color: '#3b82f6',
+              weight: 1.5,
+              fillColor: '#60a5fa',
+              fillOpacity: 0.22,
+              interactive: false
+            }).addTo(map);
+            gpsMarker = L.circleMarker(ll, {
+              radius: 8,
+              color: '#ffffff',
+              weight: 3,
+              fillColor: '#2563eb',
+              fillOpacity: 1,
+              interactive: false
+            }).addTo(map);
+          } else {
+            gpsMarker.setLatLng(ll);
+            gpsCircle.setLatLng(ll).setRadius(acc);
+          }
+
+          btn.classList.add('tracking');
+          btn.textContent = '?? 回到我位置';
+          showStatusChip('?? GPS 定位中（精度約 ±' + acc + 'm）');
+
+          if (gpsAutoCenterOnce) {
+            gpsAutoCenterOnce = false;
+            map.setView(ll, Math.max(map.getZoom(), 19), { animate: true });
+          }
+        },
+        function(err) {
+          stopGpsLocate();
+          var msg = '無法取得目前位置，請確認手機已開啟「定位服務」並允許瀏覽器存取位置權限。';
+          if (err && err.code === 1) msg = '定位權限已被拒絕，請至瀏覽器設定允許此網站存取位置。';
+          showAppAlert('定位失敗', msg);
+        },
+        { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 }
+      );
+    }
+
+    function stopGpsLocate() {
+      if (gpsWatchId !== null) {
+        try { navigator.geolocation.clearWatch(gpsWatchId); } catch (e) {}
+        gpsWatchId = null;
+      }
+      if (gpsMarker && map) { map.removeLayer(gpsMarker); gpsMarker = null; }
+      if (gpsCircle && map) { map.removeLayer(gpsCircle); gpsCircle = null; }
+      var btn = document.getElementById('btnLocate');
+      btn.classList.remove('tracking');
+      btn.textContent = '?? 一鍵定位';
+    }
+
+    // ====== 登入、心跳與登出（保留上次代碼，絕不自動登入） ======
+    elCodeInput.addEventListener('keydown', function(e) { if (e.key === 'Enter') doLogin(); });
+
+    function doLogin() {
+      var code = elCodeInput.value.trim();
+      var crsKey = elCrsLogin.value;
+      document.getElementById('loginErr').style.display = 'none';
+      if (!code) { showLoginError('請輸入登入代碼'); return; }
+
+      try {
+        localStorage.setItem('dxfmap_last_code', code);
+        localStorage.setItem('dxfmap_last_crs', crsKey);
+      } catch (e) {}
+
+      var btn = document.getElementById('btnLogin');
+      btn.disabled = true;
+      btn.textContent = '下載並解析 DXF 中...';
+
+      callGasApi({
+        action: 'login',
+        code: code,
+        deviceId: deviceId,
+        allowGzip: (typeof DecompressionStream !== 'undefined')
+      }).then(function(res) {
+        if (!res || !res.ok || !res.dxfFile) {
+          throw new Error((res && res.error) ? res.error : '驗證失敗');
+        }
+        currentAuth = { code: code, unitName: res.unitName, expireDate: res.expireDate };
+        currentFileMeta = { fileName: res.dxfFile.fileName, updatedStr: res.dxfFile.updatedStr };
+        return decodeDxfFilePayload(res.dxfFile);
+      }).then(function(dxfText) {
+        parsedDxfData = parseDxfText(dxfText);
+        btn.disabled = false;
+        btn.textContent = '驗證並套疊 DXF';
+
+        document.getElementById('loginScreen').style.display = 'none';
+        document.getElementById('mainApp').style.display = 'flex';
+        elCrsTop.value = crsKey;
+
+        initMapIfNeeded();
+        setTimeout(function() {
+          map.invalidateSize();
+          renderDxfToMap(crsKey);
+        }, 60);
+        startHeartbeatLoop();
+      }).catch(function(err) {
+        btn.disabled = false;
+        btn.textContent = '驗證並套疊 DXF';
+        showLoginError(err ? err.message : '無法連線或解析失敗');
+      });
+    }
+
+    function startHeartbeatLoop() {
+      stopHeartbeatLoop();
+      heartbeatTimer = setInterval(function() {
+        if (!currentAuth.code || navigator.onLine === false) return;
+        callGasApi({ action: 'heartbeat', code: currentAuth.code, deviceId: deviceId })
+          .then(function(res) {
+            if (res && res.authError) {
+              forceLogout(res.error || '權限已到期或被移除');
+            }
+          }).catch(function() {});
+      }, HEARTBEAT_INTERVAL_MS);
+    }
+    function stopHeartbeatLoop() { if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; } }
+
+    function clearMapMemory() {
+      stopGpsLocate();
+      parsedDxfData = null;
+      dxfBounds = null;
+      if (dxfVectorGroup) dxfVectorGroup.clearLayers();
+      if (dxfTextLayer) dxfTextLayer.setItems([]);
+      showStatusChip('');
+    }
+
+    function doLogout() {
+      var oldCode = currentAuth.code;
+      stopHeartbeatLoop();
+      if (oldCode && navigator.onLine !== false) {
+        callGasApi({ action: 'logout', code: oldCode, deviceId: deviceId }).catch(function() {});
+      }
+      currentAuth = { code: '', unitName: '', expireDate: '' };
+      clearMapMemory();
+      document.getElementById('mainApp').style.display = 'none';
+      document.getElementById('loginScreen').style.display = 'flex';
+    }
+
+    function forceLogout(reason) {
+      stopHeartbeatLoop();
+      currentAuth = { code: '', unitName: '', expireDate: '' };
+      clearMapMemory();
+      document.getElementById('mainApp').style.display = 'none';
+      document.getElementById('loginScreen').style.display = 'flex';
+      showLoginError(reason);
+      showAppAlert('? 權限已終止', reason);
+    }
+
+    // ====== 啟動初始化：只預填上次代碼與坐標系，絕不自動登入 ======
+    (function init() {
+      try {
+        var lastCode = localStorage.getItem('dxfmap_last_code') || '';
+        if (lastCode) elCodeInput.value = lastCode;
+        var lastCrs = localStorage.getItem('dxfmap_last_crs') || '';
+        if (lastCrs && CRS_DEFS[lastCrs]) elCrsLogin.value = lastCrs;
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>
