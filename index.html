@@ -143,7 +143,7 @@
       background: #1e293b;
     }
 
-    /* 右下角：一鍵定位 & 文字顯示模式鈕 */
+    /* 右下角：一鍵定位 & 文字開關鈕 */
     .fab-stack {
       position: absolute;
       right: 12px;
@@ -196,13 +196,9 @@
       box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
       font-family: inherit;
     }
-    .text-toggle-fab.mode-smart {
+    .text-toggle-fab.on {
       border-color: #facc15;
       color: #fef08a;
-    }
-    .text-toggle-fab.mode-all {
-      border-color: #38bdf8;
-      color: #bae6fd;
     }
 
     /* 左下角浮動提示條 */
@@ -225,7 +221,7 @@
     }
     .status-chip.show { display: block; }
 
-    /* Leaflet 圖層切換面板手機美化 */
+    /* Leaflet 圖層切換面板 */
     .leaflet-control-layers {
       border-radius: 10px !important;
       box-shadow: 0 4px 14px rgba(0,0,0,0.3) !important;
@@ -310,7 +306,7 @@
       <div id="map"></div>
       <div id="statusChip" class="status-chip"></div>
       <div class="fab-stack">
-        <button id="btnToggleText" type="button" class="text-toggle-fab mode-smart" onclick="cycleTextMode()">字：防重疊</button>
+        <button id="btnToggleText" type="button" class="text-toggle-fab on" onclick="toggleDxfText()">字：開</button>
         <button id="btnLocate" type="button" class="gps-btn" onclick="toggleGpsLocate()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="7"></circle>
@@ -382,7 +378,7 @@
     var dxfVectorGroup = null;
     var dxfTextLayer = null;
     var dxfBounds = null;
-    var textDisplayMode = 'smart'; // 'smart' (防重疊) | 'all' (全部) | 'off' (關閉)
+    var showTextEnabled = true;
 
     // GPS 狀態
     var gpsWatchId = null;
@@ -458,13 +454,13 @@
       });
     }
 
-    // ====== DXF 解析器（過濾關閉與凍結圖層） ======
+    // ====== DXF 解析器（過濾關閉與凍結圖層，完整保留字高、旋轉角、對齊點與多行換行） ======
     function decodeDxfEscapes(str) {
       var s = String(str || '');
       s = s.replace(/\\U\+([0-9A-Fa-f]{4})/g, function(_, hex) {
         return String.fromCharCode(parseInt(hex, 16));
       });
-      s = s.replace(/\\P/g, ' ').replace(/\\~/g, ' ')
+      s = s.replace(/\\P/g, '\n').replace(/\\~/g, ' ')
         .replace(/\\[A-Za-z][^;]*;/g, '')
         .replace(/[{}]/g, '')
         .replace(/%%[cCdDpPuUoO]/g, function(m) {
@@ -564,6 +560,9 @@
             else if (c === 20) ent.y = parseFloat(v);
             else if (c === 11) ent.ax = parseFloat(v);
             else if (c === 21) ent.ay = parseFloat(v);
+            else if (c === 40) ent.height = parseFloat(v);
+            else if (c === 50) ent.rot = parseFloat(v);
+            else if (c === 71) ent.attach = parseInt(v, 10);
             else if (c === 72) ent.halign = parseInt(v, 10);
             else if (c === 73) ent.valign = parseInt(v, 10);
             else if (c === 3) ent.text = (ent.text || '') + v;
@@ -792,12 +791,55 @@
         } else if (ent.type === 'TEXT' || ent.type === 'MTEXT') {
           var txt = decodeDxfEscapes(ent.text);
           if (!txt) return;
-          var useAlign = ent.type === 'TEXT' && ((ent.halign || 0) !== 0 || (ent.valign || 0) !== 0) && !isNaN(ent.ax) && !isNaN(ent.ay);
-          var tx = useAlign ? ent.ax : ent.x;
-          var ty = useAlign ? ent.ay : ent.y;
+
+          var rawH = (ent.height && isFinite(ent.height) && ent.height > 0) ? ent.height : 1.0;
+          var height = rawH * (mat ? Math.abs(mat.sy) : 1);
+
+          var tx, ty, align = 'left', baseline = 'alphabetic', entRotRad = 0;
+          if (ent.type === 'TEXT') {
+            var ha = ent.halign || 0;
+            var va = ent.valign || 0;
+            var useAlign = (ha !== 0 || va !== 0) && !isNaN(ent.ax) && !isNaN(ent.ay);
+            tx = useAlign ? ent.ax : ent.x;
+            ty = useAlign ? ent.ay : ent.y;
+            if (ha === 1 || ha === 4) align = 'center';
+            else if (ha === 2) align = 'right';
+            else align = 'left';
+
+            if (ha === 4 || va === 2) baseline = 'middle';
+            else if (va === 3) baseline = 'top';
+            else if (va === 1) baseline = 'bottom';
+            else baseline = 'alphabetic';
+
+            entRotRad = ((ent.rot || 0) * Math.PI) / 180;
+          } else {
+            tx = ent.x;
+            ty = ent.y;
+            var att = ent.attach || 1; // 1~9: TL, TC, TR, ML, MC, MR, BL, BC, BR
+            var col = (att - 1) % 3;
+            var row = Math.floor((att - 1) / 3);
+            align = col === 1 ? 'center' : (col === 2 ? 'right' : 'left');
+            baseline = row === 0 ? 'top' : (row === 1 ? 'middle' : 'bottom');
+
+            if (!isNaN(ent.ax) && !isNaN(ent.ay) && (ent.ax * ent.ax + ent.ay * ent.ay) > 1e-9) {
+              entRotRad = Math.atan2(ent.ay, ent.ax);
+            } else if (ent.rot && isFinite(ent.rot)) {
+              entRotRad = (Math.abs(ent.rot) > 6.3) ? (ent.rot * Math.PI / 180) : ent.rot;
+            }
+          }
+
           if (isNaN(tx) || isNaN(ty)) return;
           var tPt = transformPt(tx, ty, mat);
-          texts.push({ color: color, x: tPt[0], y: tPt[1], text: txt });
+          texts.push({
+            color: color,
+            x: tPt[0],
+            y: tPt[1],
+            text: txt,
+            height: height,
+            rotRad: entRotRad + (mat ? mat.rot : 0),
+            align: align,
+            baseline: baseline
+          });
         }
       }
 
@@ -813,7 +855,7 @@
       };
     }
 
-    // ====== 高效能 Canvas 文字層（內建防重疊碰撞避讓引擎） ======
+    // ====== CAD 1:1 實地等比文字層（完整顯示不吃字，依真實字高與旋轉角呈現） ======
     var DxfTextCanvasLayer = L.Layer.extend({
       initialize: function(items) {
         this._items = items || [];
@@ -854,57 +896,53 @@
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, size.x, size.y);
 
-        if (textDisplayMode === 'off' || !this._items.length) return;
+        if (!showTextEnabled || !this._items.length) return;
 
-        var z = this._map.getZoom();
-        // 防重疊模式於 16 級即開始稀疏顯示；全部模式於 17 級開始顯示
-        var minZoom = (textDisplayMode === 'smart') ? 16 : 17;
-        if (z < minZoom) return;
+        var zoom = this._map.getZoom();
+        var centerLat = this._map.getCenter().lat;
+        // 目前縮放層級每 1 螢幕像素對應之實地公尺數
+        var metersPerPx = (156543.03392 * Math.cos(centerLat * Math.PI / 180)) / Math.pow(2, zoom);
+        var bounds = this._map.getBounds().pad(0.08);
 
-        var bounds = this._map.getBounds().pad(0.05);
-        var fontSize = z >= 21 ? 13 : (z >= 19 ? 12 : (z >= 17 ? 11 : 10));
-        ctx.font = 'bold ' + fontSize + 'px "Microsoft JhengHei", sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
-
-        var useCollision = (textDisplayMode === 'smart');
-        var placedBoxes = [];
-        var padX = 4;
-        var padY = 3;
-        var drawn = 0;
 
         for (var i = 0; i < this._items.length; i++) {
           var it = this._items[i];
           if (!bounds.contains([it.lat, it.lng])) continue;
+
+          // 依 DXF 原始實地字高 1:1 換算螢幕像素高度
+          var pxH = it.heightM / metersPerPx;
+          if (pxH < 3.5) continue; // 縮太小時無法辨識，放大即自然顯現
+          if (pxH > 160) pxH = 160;
+
           var pt = this._map.latLngToContainerPoint([it.lat, it.lng]);
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          if (it.rotRad) ctx.rotate(-it.rotRad); // CAD 逆時針為正，Canvas 順時針為正
 
-          if (useCollision) {
-            var tw = ctx.measureText(it.text).width;
-            var halfW = tw / 2 + padX;
-            var halfH = fontSize / 2 + padY;
-            var x1 = pt.x - halfW, y1 = pt.y - halfH;
-            var x2 = pt.x + halfW, y2 = pt.y + halfH;
-
-            var hit = false;
-            for (var b = 0; b < placedBoxes.length; b++) {
-              var box = placedBoxes[b];
-              if (x1 < box[2] && x2 > box[0] && y1 < box[3] && y2 > box[1]) {
-                hit = true;
-                break;
-              }
-            }
-            if (hit) continue;
-            placedBoxes.push([x1, y1, x2, y2]);
-          }
-
-          ctx.strokeText(it.text, pt.x, pt.y);
+          ctx.font = 'bold ' + pxH.toFixed(1) + 'px "Microsoft JhengHei", sans-serif';
+          ctx.textAlign = it.align || 'left';
+          ctx.textBaseline = it.baseline || 'alphabetic';
+          ctx.lineWidth = Math.max(1.2, Math.min(3.5, pxH * 0.2));
           ctx.fillStyle = it.color || '#FEF08A';
-          ctx.fillText(it.text, pt.x, pt.y);
-          drawn++;
-          if (drawn >= 700) break;
+
+          if (it.lines.length === 1) {
+            ctx.strokeText(it.lines[0], 0, 0);
+            ctx.fillText(it.lines[0], 0, 0);
+          } else {
+            var lineGap = pxH * 1.25;
+            var startY = 0;
+            if (it.baseline === 'middle') startY = -((it.lines.length - 1) * lineGap) / 2;
+            else if (it.baseline === 'bottom' || it.baseline === 'alphabetic') startY = -(it.lines.length - 1) * lineGap;
+
+            for (var ln = 0; ln < it.lines.length; ln++) {
+              var yPos = startY + ln * lineGap;
+              ctx.strokeText(it.lines[ln], 0, yPos);
+              ctx.fillText(it.lines[ln], 0, yPos);
+            }
+          }
+          ctx.restore();
         }
       }
     });
@@ -1057,7 +1095,17 @@
             bounds.extend(tLL);
             validCount++;
           }
-          textItems.push({ lat: tLL[0], lng: tLL[1], text: tx.text, color: tx.color });
+          var heightM = isWgs84 ? (tx.height * 111320) : tx.height;
+          textItems.push({
+            lat: tLL[0],
+            lng: tLL[1],
+            lines: tx.text.split('\n'),
+            color: tx.color,
+            heightM: heightM,
+            rotRad: tx.rotRad || 0,
+            align: tx.align,
+            baseline: tx.baseline
+          });
         }
       }
       dxfTextLayer.setItems(textItems);
@@ -1069,7 +1117,7 @@
       if (bounds.isValid() && validCount > 0) {
         dxfBounds = bounds;
         fitToDxf();
-        showStatusChip('已套疊完成（放大地圖自動展開密集文字與門牌）');
+        showStatusChip('已依 CAD 原比例套疊完成（放大地圖自動顯示細節與門牌）');
       } else {
         showStatusChip('注意：套疊坐標超出台灣範圍，請於右上切換來源坐標系');
       }
@@ -1088,22 +1136,11 @@
       renderDxfToMap(val);
     }
 
-    // 三段式切換文字顯示：防重疊 -> 全部 -> 關閉
-    function cycleTextMode() {
+    function toggleDxfText() {
+      showTextEnabled = !showTextEnabled;
       var btn = document.getElementById('btnToggleText');
-      if (textDisplayMode === 'smart') {
-        textDisplayMode = 'all';
-        btn.className = 'text-toggle-fab mode-all';
-        btn.textContent = '字：全部';
-      } else if (textDisplayMode === 'all') {
-        textDisplayMode = 'off';
-        btn.className = 'text-toggle-fab';
-        btn.textContent = '字：關閉';
-      } else {
-        textDisplayMode = 'smart';
-        btn.className = 'text-toggle-fab mode-smart';
-        btn.textContent = '字：防重疊';
-      }
+      btn.className = 'text-toggle-fab' + (showTextEnabled ? ' on' : '');
+      btn.textContent = showTextEnabled ? '字：開' : '字：關';
       if (dxfTextLayer) dxfTextLayer._redraw();
     }
 
